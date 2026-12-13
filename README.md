@@ -11,8 +11,9 @@ modified; with `--in-place` the dub and subtitles are added to the file itself
 as extra tracks (every original track kept, atomic replace).
 
 Everything runs locally. The default path is **fully local and
-content-agnostic**: `faster-whisper` (speech-to-text), `argostranslate`
-(translation) and `piper`/`espeak-ng` (speech). No media or transcripts leave
+content-agnostic**: `faster-whisper` (speech-to-text), NLLB-200
+(translation) and `piper` (speech), with Argos and `espeak-ng` as optional
+alternatives. No media or transcripts leave
 your machine, there is **no moderation/content gate, no telemetry, and no
 refusal based on the material** — it processes any file it is handed, in any
 language pair the local backends support. No API key is required.
@@ -22,15 +23,15 @@ language pair the local backends support. No API key is required.
 - **Transcription** with [`faster-whisper`](https://github.com/SYSTRAN/faster-whisper)
   (local, CPU, `tiny` model by default — see *Models and downloads*).
 - **Optional translation** so the dub and subtitles can target a different
-  language, using [`argostranslate`](https://github.com/argosopentech/argos-translate)
-  (local, offline) by default.
+  language, using NLLB-200 locally by default. [Argos Translate](https://github.com/argosopentech/argos-translate)
+  is a lighter offline alternative.
 - **Speech synthesis** with [`piper`](https://github.com/rhasspy/piper)
   (local, CPU) or `espeak-ng` (small, no model download).
 - **Time-aligned output**: each synthesized clip is fitted into its segment's
   `[start, end]` window, and non-speech audio is preserved from the source.
 - **Language-general**: `--source-lang`/`--target-lang` accept arbitrary
-  ISO-style codes the local backends support. Missing argos packs install on
-  demand; the TTS voice follows the target language.
+  ISO-style codes the local backends support. If you select Argos, missing
+  packs install on demand. The TTS voice follows the target language.
 - **Subtitles**: a subtitle track inside the dubbed media, plus an UTF-8 `.srt`
   (skip it with `--no-srt`).
 - **Handles real inputs**: video or audio-only files, any container ffmpeg
@@ -211,7 +212,7 @@ softer, `1.5` louder).
   (`es->en->tr`), installing both packs on demand.
 
 - Language codes are validated as ISO-ish (`en`, `tr`, `de`, `pt-BR`, ...).
-- **Translation packs install on demand** for the requested pair on first use.
+- **Argos translation packs install on demand** for the requested pair on first use.
   If a pair does not exist, the run fails with a clear message naming the exact
   pair and the install command (`argospm install translate-<src>_<tgt>`) — it
   never silently emits source-language audio as if it were the target.
@@ -232,8 +233,8 @@ softer, `1.5` louder).
 - **TTS (piper)**: a voice model (~60 MB) is downloaded on first use into
   `~/.cache/vlc-auto-dub/piper`. Override the directory with
   `AUTODUB_PIPER_DIR`.
-- **Translation (argos)**: the language package is downloaded on first use of a
-  given pair.
+- **Translation**: NLLB downloads its model on first use; if you select Argos,
+  it downloads the language packs for the requested pair instead.
 
 ## Providers
 
@@ -241,6 +242,7 @@ softer, `1.5` louder).
 |---|---|---|---|---|
 | STT | `whisper` | faster-whisper (local) | model download only | verified |
 | STT | `fake` | deterministic test double | none | test-only |
+| translate | `nllb` | NLLB-200 via CTranslate2 (local) | model download only | default |
 | translate | `argos` | argostranslate (local, offline) | package download on first pair | verified |
 | translate | `http` | LibreTranslate-compatible HTTP | yes | **code-only, untested** |
 | translate | `fake` | deterministic test double | none | test-only |
@@ -255,20 +257,20 @@ are sent.
 
 ## VLC integration
 
-`transcribe.vlc.lua` adds **Auto-Dub** to VLC's Extensions menu (macOS: the
-**VLC** app menu → Extensions). Its dialog offers:
+`transcribe.vlc.lua` adds **Dub and/or subtitle the current video** to VLC's
+**View** menu on Linux (macOS: the **VLC** app menu → Extensions). Its dialog offers:
 
 - **Spoken language**: Auto-detect or a fixed language.
 - **Translate to**: a target language, or no translation.
-- **Produce**: Dub + subtitles, Dub only, or Subtitles only.
+- **Output**: Dub + subtitles, Dub only, or Subtitles only.
 - **Use the video's subtitles (faster)** (off by default): runs
   `--use-embedded-subs`, skipping transcription when the file has a text subtitle
   track in the spoken or target language. Subtitles are often condensed and
   timed for reading, so the dub may follow the speech less closely.
-- **Original voices** (Off / 15% / 30% / 50%) and **Dub volume**: run
+- **Original voice level** (Off / 15% / 30% / 50%) and **Dub volume**: run
   `--original-volume` / `--dub-volume`. Preselect your usual levels with
   `original_volume` / `dub_volume` in the config below.
-- **Add tracks into this file** (on by default for MP4/M4V/MOV/MKV): runs
+- **Add tracks to the original file** (on by default for MP4/M4V/MOV/MKV): runs
   `--in-place`. Untick it to write a dubbed copy, `<base>_dubbed<ext>`, instead
   (with `--no-srt`: the subtitles are inside it); **Reopen video** then plays
   the copy.
@@ -287,7 +289,7 @@ It has **no hardcoded path**. Configure once in
 return {
   python = "/usr/bin/python3",
   script = "/absolute/path/to/vlc-auto-dub/main.py",
-  original_volume = 0.3,  -- optional: preselect "Original voices"
+  original_volume = 0.3,  -- optional: preselect "Original voice level"
   dub_volume = 1.0,       -- optional: preselect "Dub volume"
 }
 ```
@@ -299,7 +301,17 @@ extensions directory, e.g. on Linux
 
 Tests execute the extension's real `build_args()` with a standalone Lua
 interpreter and run the CLI with the argv it produces. The dialog code itself
-needs VLC's Lua host and is only syntax-checked in CI.
+is exercised with a mock VLC host in the layout and behavior tests.
+
+## Screenshots
+
+**Settings** — choose the languages, output, and mix before starting a job.
+
+![VLC Auto-Dub settings on a synthetic demo video](docs/screenshots/settings.png)
+
+**Job status** — check progress and reopen the video to load the new tracks.
+
+![VLC Auto-Dub status after a completed dubbing job](docs/screenshots/status.png)
 
 ## Testing
 
@@ -333,17 +345,24 @@ scripts/make_fixture.sh fixture.mp4 4
 - **Audio-only input** produces an audio-only output (`<base>_dubbed.wav`); there
   is no video to carry.
 - **Single speaker assumed.** No diarization or per-speaker voice mapping.
-- **Translation** only covers language pairs argostranslate ships; an unavailable
-  pair is a clear error, and the `http` backend is untested (off by default).
+- **Translation** only covers languages the selected backend supports. Argos
+  needs packs for the requested pair, and the `http` backend is untested (off by default).
 - **Piper** speaks the mapped voice for the target language; matching the source
   speaker's voice is out of scope, and unmapped languages fall back to English.
 - **The Docker path** (`Dockerfile`, `run_docker.sh`) is legacy and was **not**
   rebuilt or run for this change.
 
+## Roadmap
+
+- [ ] Document model sizes, first-run downloads, and when to choose NLLB or Argos.
+- [ ] Add a repeatable VLC smoke-test checklist for starting, stopping, and reopening a job on Linux and macOS.
+- [ ] Benchmark subtitle timing and dub alignment on short clips with pauses and background audio.
+- [ ] Rebuild the legacy Docker image and verify it can dub a short fixture.
+
 ## Privacy
 
 The default pipeline is **offline and content-agnostic**. `faster-whisper`,
-`argostranslate` and `piper`/`espeak-ng` run on your machine; no media,
+NLLB-200 and `piper` run on your machine; no media,
 transcript or metadata is uploaded, and there is no moderation gate, telemetry
 or automatic refusal. The only network access is one-time model/voice/translation
 downloads. The `http` translation backend is inert unless you explicitly set

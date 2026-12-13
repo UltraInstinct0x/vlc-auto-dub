@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 
 import pytest
@@ -34,7 +35,7 @@ local function widget(kind, text, col, row, hspan, vspan)
     function w:add_value(label, id) out("V", label) end
     function w:get_value() return 1 end
     function w:get_checked() return self.checked end
-    function w:set_text(t) end
+    function w:set_text(t) out("TEXT", t) end
     return w
 end
 vlc = {
@@ -142,9 +143,9 @@ def test_start_runs_the_cli_with_dialog_defaults(tmp_path):
     _w, values, command = run_dialog(tmp_path, "my clip.mp4")
     assert [v[0] for v in values] == ["Auto-detect", "English (en)", "Dub + subtitles",
                                       "Off", "100%"]
-    assert command.startswith("( '/usr/bin/python3' '/opt/autodub/main.py' ")
-    assert f"'{tmp_path}/my clip.mp4' '--in-place' '--target-lang' 'en' " \
-           "'--dub-volume' '1' '--original-volume' '0' &" in command
+    assert f"'/usr/bin/python3' '/opt/autodub/main.py' '{tmp_path}/my clip.mp4' " \
+           "'--in-place' '--target-lang' 'en' '--dub-volume' '1' '--original-volume' '0';" in command
+    assert command.endswith("2>&1 &")
 
 
 def test_config_preselects_volumes(tmp_path):
@@ -155,6 +156,15 @@ def test_config_preselects_volumes(tmp_path):
         ["Off", "Quiet (15%)", "Medium (30%)", "Loud (50%)"])    # moved, nothing lost
     assert dub[0] == "125%"
     assert "'--dub-volume' '1.25' '--original-volume' '0.3'" in command
+
+
+def test_status_explains_how_to_check_and_load_results(tmp_path):
+    (tmp_path / "sample.autodub.log").write_text("AUTODUB_EXIT=0\n", encoding="utf-8")
+    rows = run_lua(tmp_path, "sample.mp4", "Start,Check status")
+    assert ["D", "Auto-Dub status"] in rows
+    assert ["W", "label", "Job started in the background. Click Check status for updates.",
+            "1", "1", "4", "1"] in rows
+    assert ["TEXT", "Done. Click Reopen video to load the new tracks."] in rows
 
 
 # --- Reopen video ----------------------------------------------------------
@@ -202,7 +212,7 @@ def test_reopen_after_dialog_restart_remembers_separate_files(tmp_path, finished
     (tmp_path / "film.autodub.log").write_text(
         "AUTODUB_EXIT=0\n" if finished else "[autodub] dubbing line 1/9\n", encoding="utf-8")
     rows = run_lua(tmp_path, "film.avi", "Reopen video")
-    assert ["D", "Auto-Dub"] in rows                  # status dialog, not settings
+    assert ["D", "Auto-Dub status"] in rows           # status dialog, not settings
     path, options = _reopened(rows)
     # The copy is only played once the job has succeeded.
     assert path == f"file://{tmp_path}/" + ("film_dubbed.avi" if finished else "film.avi")
@@ -248,7 +258,8 @@ def test_reopen_target(mode, files, log, expected):
     assert tuple(out.split("\t")) == expected
 
 
-def test_real_job_command_records_its_mode_and_cleans_up(tmp_path):
+@pytest.mark.parametrize("block_sigchld", [False, True])
+def test_real_job_command_records_its_mode_and_cleans_up(tmp_path, block_sigchld):
     """Run the exact shell command Start builds, with a stand-in for the CLI."""
     import time
     fake_cli = tmp_path / "fake_cli.sh"
@@ -256,7 +267,11 @@ def test_real_job_command_records_its_mode_and_cleans_up(tmp_path):
     rows = run_lua(tmp_path, "clip.avi", "Start",
                    VLC_AUTODUB_PYTHON="/bin/sh", VLC_AUTODUB_SCRIPT=str(fake_cli))
     command = next(r[1] for r in rows if r[0] == "EXEC")
-    subprocess.run(["/bin/sh", "-c", command], check=True)
+    def block_child_signal():
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGCHLD})
+
+    subprocess.run(["/bin/sh", "-c", command], check=True,
+                   preexec_fn=block_child_signal if block_sigchld else None)
     pidfile, log = tmp_path / "clip.autodub.pid", tmp_path / "clip.autodub.log"
     deadline = time.time() + 5
     # The shell creates the file before it writes to it: wait for the content.

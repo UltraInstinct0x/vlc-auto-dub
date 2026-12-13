@@ -3,7 +3,7 @@
 -- Adds "Auto-Dub" to VLC's Extensions menu. It dubs and/or subtitles the
 -- currently playing video with the local vlc-auto-dub CLI. By default the new
 -- tracks are added inside the video file itself (every original track is
--- kept); untick "Add tracks into this file" to write "<base>_dubbed<ext>" and
+-- kept); untick "Add tracks to the original file" to write "<base>_dubbed<ext>" and
 -- "<base>.srt" beside it instead.
 --
 -- Paths are configurable; there is NO hardcoded placeholder path here.
@@ -290,7 +290,7 @@ end
 
 local function show_status_dialog(message)
     close_dialog()
-    dlg = vlc.dialog("Auto-Dub")
+    dlg = vlc.dialog("Auto-Dub status")
     local status = dlg:add_label(message, 1, 1, 4, 1)
     local stop_presses = 0
 
@@ -299,11 +299,11 @@ local function show_status_dialog(message)
         local code = text:match("AUTODUB_EXIT=(%d+)")
         if code == "0" then
             if job.in_place then
-                status:set_text("Done. Click 'Reopen video' to load the new tracks.")
+                status:set_text("Done. Click Reopen video to load the new tracks.")
             elseif job.mode == "subs" then
-                status:set_text("Done. 'Reopen video' loads the new subtitles.")
+                status:set_text("Done. Click Reopen video to load the new subtitles.")
             else
-                status:set_text("Done. 'Reopen video' plays the dubbed copy.")
+                status:set_text("Done. Click Reopen video to play the dubbed copy.")
             end
         elseif code == "143" or code == "137" then
             status:set_text("Stopped. The original file was not changed.")
@@ -326,7 +326,7 @@ local function show_status_dialog(message)
             -- SIGTERM: the CLI stops at the next safe point and removes temp files.
             os.execute("kill -TERM " .. pid)
             stop_presses = 1
-            status:set_text("Stopping... (press again to force)")
+            status:set_text("Stopping… Click Stop job again to force it to stop.")
         else
             os.execute("kill -KILL " .. pid)
             status:set_text("Killed. The original file was not changed.")
@@ -376,15 +376,18 @@ local function start_job(video, uri, python, script, source, target, mode, in_pl
     -- the exit code is appended to the log for the status button.
     -- The pidfile also records where the output goes ("<pid> in-place|separate
     -- <mode>") so a reopened dialog can still find the dub.
+    -- Keep the CLI in the supervisor's foreground: an explicit wait for a
+    -- background child can hang in dash when VLC has blocked SIGCHLD.
     local where = in_place and "in-place" or "separate"
-    local cmd = "( " .. table.concat(parts, " ") .. " & echo $! " .. where .. " " .. mode
-        .. " > " .. shquote(j.pidfile)
-        .. "; wait $!; code=$?; rm -f " .. shquote(j.pidfile)
+    local launch = 'echo "$$ $1 $2" > "$3"; shift 3; exec "$@"'
+    local cmd = "( /bin/sh -c " .. shquote(launch) .. " sh " .. where .. " " .. mode
+        .. " " .. shquote(j.pidfile) .. " " .. table.concat(parts, " ")
+        .. "; code=$?; rm -f " .. shquote(j.pidfile)
         .. "; echo \"AUTODUB_EXIT=$code\" ) > " .. shquote(j.log) .. " 2>&1 &"
     vlc.msg.info("vlc-auto-dub: " .. cmd)
     os.execute(cmd)
     job = j
-    show_status_dialog("Started. This can take a while; you can keep watching.")
+    show_status_dialog("Job started in the background. Click Check status for updates.")
 end
 
 local function show_settings_dialog(video, uri, python, script, cfg)
@@ -430,12 +433,12 @@ local function show_settings_dialog(video, uri, python, script, cfg)
     table.insert(targets, "same")
     target_dd:add_value("No translation", #targets)
 
-    local mode_dd = dropdown("Produce:")
+    local mode_dd = dropdown("Output:")
     for i, m in ipairs(MODES) do
         mode_dd:add_value(m[2], i)
     end
 
-    local original_dd = dropdown("Original voices:")
+    local original_dd = dropdown("Original voice level:")
     local originals = levels_with_default(ORIGINAL_LEVELS, cfg.original_volume, 1)
     for i, level in ipairs(originals) do
         original_dd:add_value(level[2], i)
@@ -448,12 +451,12 @@ local function show_settings_dialog(video, uri, python, script, cfg)
     end
 
     local can_in_place = IN_PLACE_EXTENSIONS[extension_of(video)] == true
-    local in_place_cb = dlg:add_check_box("Add tracks into this file", can_in_place,
+    local in_place_cb = dlg:add_check_box("Add tracks to the original file", can_in_place,
         1, next_row(), 2, 1)
     if not can_in_place then
         dlg:add_label("(needs .mp4, .m4v, .mov or .mkv)", 1, next_row(), 2, 1)
     end
-    local tags_cb = dlg:add_check_box("Sound tags: [laughter], [music]...", true,
+    local tags_cb = dlg:add_check_box("Add sound tags (e.g. [music])", true,
         1, next_row(), 2, 1)
     local embedded_cb = dlg:add_check_box("Use the video's subtitles (faster)", false,
         1, next_row(), 2, 1)
