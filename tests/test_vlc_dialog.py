@@ -171,7 +171,7 @@ def test_status_explains_how_to_check_and_load_results(tmp_path):
 
 def _reopened(rows) -> tuple[str, list[str]]:
     add = next(r for r in rows if r[0] == "ADD")
-    assert ["DEL", "7"] in rows                       # the old playlist entry goes
+    assert rows.index(["DEL", "7"]) < rows.index(add)  # deleting the current item stops playback
     return add[1], add[2].split("|")
 
 

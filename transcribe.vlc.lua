@@ -347,10 +347,11 @@ local function show_status_dialog(message)
         local current = vlc.playlist.current()
         local path, options = reopen_target(job)
         table.insert(options, "start-time=" .. seconds)
-        vlc.playlist.add({ { path = path, options = options } })
+        -- Deleting the current item stops playback, so remove it before add starts the new one.
         if current then
             vlc.playlist.delete(current)
         end
+        vlc.playlist.add({ { path = path, options = options } })
         close_dialog()
     end, 3, 2, 1, 1)
 
